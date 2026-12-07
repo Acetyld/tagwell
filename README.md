@@ -106,6 +106,9 @@ Tagwell works well for a large collection of live sets, mixes or recordings that
 > [!TIP]
 > Pick one pattern and stick to it, for example *Artist* = the DJ, *Album* = `Event Year`, *Title* = `Live at Event Year (Stage)`. Streaming apps group by album and artist, so a steady pattern keeps every set of one event together.
 
+> [!NOTE]
+> **Spotify local files.** Spotify keeps its own list of the local files it has seen. After you change the tags of a file Spotify already knows, it can show the track twice (the old tags and the new ones), or not show it at all. To fix that, open Spotify's **Settings**, find your folder under **Show songs from** (*Nummers weergeven uit*), and switch it off and on again; Spotify then reads the folder again. Playlists find a local track by its tags, so a playlist that held the track before the change shows it as unavailable: remove that entry and add the track from **Local Files** again.
+
 ## 🤖 AI tools (MCP)
 
 Tagwell can serve the [Model Context Protocol](https://modelcontextprotocol.io) on your own Mac, so Claude Code and other MCP clients can work on the files open in Tagwell: read tags and cover art, fill in artists and albums, number tracks, find YouTube thumbnails and save. Turn it on in **Tagwell → Settings… (⌘,)**; it is off by default, and changing tags needs **Allow changes** as well.
