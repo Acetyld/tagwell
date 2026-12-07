@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Builds Tagwell.app into ./build, ad-hoc signed so it runs without a developer certificate.
 #
-#   VERSION=1.2.0   sets the version shown in Finder and About (default: the one in Resources/Info.plist)
-#   UNIVERSAL=1     builds for Apple Silicon and Intel in one app (used for releases)
+#   VERSION=1.2.0       sets the version shown in Finder and About (default: the one in Resources/Info.plist)
+#   UNIVERSAL=1         builds for Apple Silicon and Intel in one app (used for releases)
+#   SIGN_IDENTITY=...   signs with that identity from the keychain, for example
+#                       "Developer ID Application: Name (TEAMID)", with the hardened runtime and a
+#                       timestamp, so Apple can notarize the app (default: "-", an ad-hoc signature)
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -29,6 +32,22 @@ if [ -n "${VERSION:-}" ]; then
     plutil -replace CFBundleVersion -string "$VERSION" "$app/Contents/Info.plist"
 fi
 
-codesign --force --sign - "$app"
+identity="${SIGN_IDENTITY:--}"
+if [ "$identity" = "-" ]; then
+    codesign --force --sign - "$app"
+else
+    sign() { codesign --force --timestamp --options runtime --sign "$identity" "$@"; }
+    # Sparkle ships ad-hoc signed and Apple notarizes only code signed by the app's own team, so its
+    # helpers are signed first, from the inside out, then the framework and the app around them.
+    sparkle="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
+    [ -d "$sparkle" ] || { echo "build-app: Sparkle.framework has no Versions/B; check the signing paths" >&2; exit 1; }
+    sign "$sparkle/XPCServices/Installer.xpc"
+    # The downloader keeps the entitlements Sparkle gave it.
+    sign --preserve-metadata=entitlements "$sparkle/XPCServices/Downloader.xpc"
+    sign "$sparkle/Autoupdate"
+    sign "$sparkle/Updater.app"
+    sign "$app/Contents/Frameworks/Sparkle.framework"
+    sign "$app"
+fi
 codesign --verify --deep --strict "$app"
 echo "Built $app"
