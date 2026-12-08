@@ -42,9 +42,9 @@ final class MCPServer {
         }
     }
 
-    /// "Allow changes": tools may change tags, cover art and artists, plan renames and save. Off by default,
-    /// so a client can only read, search YouTube and manage the list until the user decides otherwise; the
-    /// switch applies to the next call.
+    /// "Allow changes": tools may open more files, change tags, cover art and artists, plan renames and save.
+    /// Off by default, so a client can only read the files the user opened, search YouTube, and select files
+    /// or take them off the list until the user decides otherwise; the switch applies to the next call.
     var allowsChanges: Bool {
         didSet { defaults.set(allowsChanges, forKey: Keys.allowChanges) }
     }
@@ -67,6 +67,7 @@ final class MCPServer {
         var dispatcher = MCPDispatcher(tools: MCPTools.all { [weak self] in self?.library },
                                        serverVersion: Self.appVersion, instructions: MCPTools.instructions)
         dispatcher.allowsChanges = { [weak self] in self?.allowsChanges ?? false }
+        dispatcher.onToolCall = { [weak self] tool, failed in self?.note(tool, failed: failed) }
         return dispatcher
     }()
     private static let log = Logger(subsystem: "io.github.sherinbloemendaal.tagwell", category: "mcp")
@@ -178,13 +179,9 @@ final class MCPServer {
             response.headers.append(("Allow", "POST"))
             return response
         }
-        let tool = Self.toolName(in: request.body)
         switch await dispatcher.handle(request.body) {
-        case .accepted:
-            return MCPHTTPResponse(status: 202)
-        case .json(let data):
-            if let tool { note(tool, failed: Self.isError(data)) }
-            return .json(data)
+        case .accepted: return MCPHTTPResponse(status: 202)
+        case .json(let data): return .json(data)
         }
     }
 
@@ -203,16 +200,6 @@ final class MCPServer {
         if recentCalls.count > 20 { recentCalls.removeLast(recentCalls.count - 20) }
     }
 
-    private static func toolName(in body: Data) -> String? {
-        guard let message = MCPJSON.decode(body), message["method"]?.string == "tools/call" else { return nil }
-        return message["params"]?["name"]?.string
-    }
-
-    private static func isError(_ data: Data) -> Bool {
-        guard let reply = MCPJSON.decode(data) else { return true }
-        return reply["error"] != nil || reply["result"]?["isError"]?.bool == true
-    }
-
     static var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
@@ -223,6 +210,14 @@ final class MCPServer {
     var bridgeCommand: [String] {
         guard let path = Bundle.main.executablePath else { return [] }
         return [path, "mcp"]
+    }
+
+    /// Whether this copy of Tagwell runs from a place that goes away: its disk image, or the read-only copy
+    /// macOS makes of an app opened straight from a download. The stdio command names this executable.
+    var runsFromTemporaryPlace: Bool { Self.isTemporaryPlace(Bundle.main.bundlePath) }
+
+    nonisolated static func isTemporaryPlace(_ path: String) -> Bool {
+        path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/")
     }
 
     /// `claude mcp add` for the stdio bridge, or nil when the executable is unknown.

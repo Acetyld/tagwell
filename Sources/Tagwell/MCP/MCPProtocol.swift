@@ -6,9 +6,10 @@ struct MCPTool {
     enum Access: Equatable {
         /// Reads the list, tags or artwork; changes nothing.
         case read
-        /// Changes what the window shows (opens, selects or removes files from the list), never a tag or a file.
+        /// Changes what the window shows (selects files or takes them off the list), never a tag or a file.
         case list
-        /// Changes tags, artwork, renames or artists, or writes files: needs "Allow changes".
+        /// Changes tags, artwork, renames or artists, writes files, or opens files the user did not open
+        /// (which lets a client read them): needs "Allow changes".
         case change
     }
 
@@ -180,6 +181,8 @@ struct MCPDispatcher {
     let instructions: String
     /// Whether "Allow changes" is on, asked at each call so the switch applies at once.
     var allowsChanges: () -> Bool = { true }
+    /// Told of every `tools/call` and whether it failed, also the calls inside a batch.
+    var onToolCall: (_ tool: String, _ failed: Bool) -> Void = { _, _ in }
 
     enum Reply: Equatable {
         /// A response body to send with 200.
@@ -237,9 +240,12 @@ struct MCPDispatcher {
         case "tools/call":
             guard let name = params["name"]?.string else { return Self.error(id: id, code: -32602, message: "Missing tool name") }
             guard let tool = tools.first(where: { $0.name == name }) else {
+                onToolCall(name, true)
                 return Self.error(id: id, code: -32602, message: "Unknown tool: \(name)")
             }
-            return Self.result(id: id, await call(tool, arguments: params["arguments"]?.object ?? [:]))
+            let result = await call(tool, arguments: params["arguments"]?.object ?? [:])
+            onToolCall(name, result["isError"]?.bool == true)
+            return Self.result(id: id, result)
         case "resources/list":
             return Self.result(id: id, ["resources": []])
         case "prompts/list":
@@ -256,7 +262,7 @@ struct MCPDispatcher {
             return Self.failure("Unknown argument \(unknown.map { "'\($0)'" }.joined(separator: ", ")) for \(tool.name). Known: \(known).")
         }
         if tool.access == .change, !allowsChanges() {
-            return Self.failure("Changes are off. \(tool.name) changes tags or files, so the user has to turn on \"Allow changes\" in Tagwell, Settings > Local MCP server. Ask them first; the read tools work without it.")
+            return Self.failure("Changes are off. \(tool.name) opens files or changes tags or files, so the user has to turn on \"Allow changes\" in Tagwell, Settings > Local MCP server. Ask them first; the read tools work without it.")
         }
         do {
             return try await tool.run(MCPArguments(arguments)).result

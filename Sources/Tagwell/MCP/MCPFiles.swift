@@ -73,8 +73,14 @@ nonisolated enum MCPFiles {
         let directory = url.deletingLastPathComponent()
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let temporary = directory.appending(path: ".\(url.lastPathComponent).\(UUID().uuidString)")
-        guard fileManager.createFile(atPath: temporary.path, contents: Data(contents.utf8), attributes: [.posixPermissions: 0o600]) else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+        // Created with its final mode, so the token is never in a file others can read, not even briefly.
+        let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path]) }
+        do {
+            try FileHandle(fileDescriptor: descriptor, closeOnDealloc: true).write(contentsOf: Data(contents.utf8))
+        } catch {
+            try? fileManager.removeItem(at: temporary)
+            throw error
         }
         if rename(temporary.path, url.path) != 0 {
             try? fileManager.removeItem(at: temporary)

@@ -353,9 +353,15 @@ final class Library {
     /// be read, which are also shown in the window.
     @discardableResult
     func add(_ urls: [URL]) -> [(name: String, message: String)] {
+        add(mp3s: urls.flatMap(mp3Files))
+    }
+
+    /// Adds these MP3 files, already found (``MP3Scan`` finds them off the main actor), and selects them.
+    @discardableResult
+    func add(mp3s: [URL]) -> [(name: String, message: String)] {
         var failures: [(name: String, message: String)] = []
         var added: Set<EditableFile.ID> = []
-        for url in urls.flatMap(mp3Files) {
+        for url in mp3s {
             if let existing = files.first(where: { $0.url == url }) {
                 added.insert(existing.id)
                 continue

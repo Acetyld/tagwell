@@ -7,7 +7,7 @@ struct SettingsView: View {
 
     var body: some View {
         MCPSettingsView(server: server)
-            .frame(minWidth: 560, idealWidth: 620, minHeight: 420, idealHeight: 820)
+            .frame(minWidth: 560, idealWidth: 620, minHeight: 420, idealHeight: 640)
     }
 }
 
@@ -39,18 +39,20 @@ struct MCPSettingsView: View {
                     }
                 }
             } header: {
-                Text("Local MCP server")
-            } footer: {
-                Text("Lets AI tools on this computer, such as Claude Code, read the files open in Tagwell through the Model Context Protocol while Tagwell runs, and edit their tags when you allow changes. Only programs that can read the token file get in, and web pages are refused.")
+                header("Local MCP server", help: "Lets AI tools on this computer, such as Claude Code, read the files open in Tagwell through the Model Context Protocol while Tagwell runs, and edit their tags when you allow changes. Only programs that can read the token file get in, and web pages are refused.")
             }
 
             Section {
                 Toggle("Allow changes", isOn: $server.allowsChanges)
             } footer: {
-                Text("Off: tools read tags and cover art, search YouTube, and open, select or remove files from the list (never from disk). On: they may also change tags, cover art and artists, plan renames and save. Changes show in the window as unsaved edits you can revert, like your own.")
+                Text("Off: tools read the tags and cover art of the files you opened, search YouTube, and select files or take them off the list (never from disk). On: they may also open other files and folders, change tags, cover art and artists, plan renames and save. Changes show in the window as unsaved edits you can revert, like your own.")
             }
 
             Section {
+                if server.runsFromTemporaryPlace {
+                    Label("Tagwell runs from its disk image or a temporary place. Move it to Applications and open it there first: the stdio command below stops working when this copy is gone.", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                }
                 if let stdio = server.claudeStdioCommand {
                     commandRow(stdio, name: "stdio", label: "stdio (recommended): Claude Code starts Tagwell's bridge, which reads the token by itself.")
                 }
@@ -73,9 +75,7 @@ struct MCPSettingsView: View {
                     Text(tokenError).font(.caption).foregroundStyle(.orange)
                 }
             } header: {
-                Text("Add it to Claude Code")
-            } footer: {
-                Text("Both need Tagwell to run with the server on. Check it with claude mcp list. Other MCP clients start the same command, or connect to the URL with the Authorization header.")
+                header("Add it to Claude Code", help: "Both need Tagwell to run with the server on. Check it with claude mcp list. Other MCP clients start the same command, or connect to the URL with the Authorization header.")
             }
 
             Section("Last requests") {
@@ -130,6 +130,14 @@ struct MCPSettingsView: View {
         }
     }
 
+    /// A section title with its explanation behind a help button.
+    private func header(_ title: String, help: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+            HelpButton(title: title, text: help)
+        }
+    }
+
     private var portError: String? {
         guard let port = Int(portText.trimmingCharacters(in: .whitespaces)) else { return "Enter a port number." }
         return (1024...65535).contains(port) ? nil : "Pick a port from 1024 to 65535."
@@ -158,6 +166,31 @@ struct MCPSettingsView: View {
                     copied = name
                 }
             }
+        }
+    }
+}
+
+/// A question-mark button after a title: the explanation opens in a popover, on click or from the keyboard.
+struct HelpButton: View {
+    let title: String
+    let text: String
+    @State private var isShown = false
+
+    var body: some View {
+        Button { isShown.toggle() } label: {
+            Image(systemName: "questionmark.circle")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .accessibilityLabel("About \(title)")
+        .help(text)
+        .popover(isPresented: $isShown, arrowEdge: .bottom) {
+            Text(text)
+                .font(.callout)
+                .textCase(nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 320, alignment: .leading)
+                .padding(14)
         }
     }
 }

@@ -111,7 +111,7 @@ Tagwell works well for a large collection of live sets, mixes or recordings that
 
 ## 🤖 AI tools (MCP)
 
-Tagwell can serve the [Model Context Protocol](https://modelcontextprotocol.io) on your own Mac, so Claude Code and other MCP clients can work on the files open in Tagwell: read tags and cover art, fill in artists and albums, number tracks, find YouTube thumbnails and save. Turn it on in **Tagwell → Settings… (⌘,)**; it is off by default, and changing tags needs **Allow changes** as well.
+Tagwell can serve the [Model Context Protocol](https://modelcontextprotocol.io) on your own Mac, so Claude Code and other MCP clients can work on the files open in Tagwell: read tags and cover art, fill in artists and albums, number tracks, find YouTube thumbnails and save. Turn it on in **Tagwell → Settings… (⌘,)**; it is off by default, and opening other files or changing tags needs **Allow changes** as well.
 
 ```bash
 claude mcp add --scope user tagwell -- /Applications/Tagwell.app/Contents/MacOS/Tagwell mcp

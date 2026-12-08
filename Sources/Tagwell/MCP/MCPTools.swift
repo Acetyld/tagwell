@@ -13,8 +13,8 @@ enum MCPTools {
         the user sees every change at once and can revert it. A save only rewrites the changed fields: the audio \
         and the rest of the tag stay as they were, and an existing file is never overwritten by a rename. \
         Files are named by their id or their absolute path; ids last until Tagwell quits, and a rename changes \
-        the path, so use the path each answer gives. Tools that change tags or files need "Allow changes" in \
-        Tagwell, Settings > Local MCP server; when it is off they say so, and only the user can turn it on. \
+        the path, so use the path each answer gives. Tools that open files or change tags or files need "Allow changes" \
+        in Tagwell, Settings > Local MCP server; when it is off they say so, and only the user can turn it on. \
         Ask the user before you save many files or throw away their unsaved edits with revert.
         """
 
@@ -228,17 +228,18 @@ enum MCPTools {
     static func listTools(_ context: Context) -> [MCPTool] {
         [
             MCPTool("open", title: "Open files",
-                    "Adds MP3 files, and the MP3 files inside folders (with subfolders), to Tagwell's list and selects them, as ⌘O does. Files already open are selected, not added twice. Nothing is changed on disk.",
+                    "Adds MP3 files, and the MP3 files inside folders (with subfolders), to Tagwell's list and selects them, as ⌘O does. Files already open are selected, not added twice. Nothing is changed on disk. At most \(MP3Scan.maxFiles) files a call: open one album or artist folder, not a whole disk. Needs \"Allow changes\", because it lets tools read files the user did not open.",
                     input: MCPSchema.object(["paths": MCPSchema.strings("Absolute paths of MP3 files or folders (~ works).")], required: ["paths"]),
-                    access: .list) { arguments in
+                    access: .change) { arguments in
                 let library = try context.open()
                 guard let paths = try arguments.strings("paths"), !paths.isEmpty else { throw MCPToolError("'paths' is required.") }
                 let urls = paths.map(expand)
                 let missing = urls.filter { !FileManager.default.fileExists(atPath: $0.path) }.map(\.path)
                 guard missing.isEmpty else { throw MCPToolError("Not found: \(missing.joined(separator: ", ")).") }
-                let wanted = Set(urls.flatMap(library.mp3Files).map(\.path))
-                guard !wanted.isEmpty else { throw MCPToolError("There are no MP3 files at those paths.") }
-                let failures = library.add(urls)
+                let mp3s = try await MP3Scan.files(at: urls)
+                guard !mp3s.isEmpty else { throw MCPToolError("There are no MP3 files at those paths.") }
+                let wanted = Set(mp3s.map(\.path))
+                let failures = library.add(mp3s: mp3s)
                 let opened = library.files.filter { wanted.contains($0.url.path) }
                 return .json([
                     "files": .array(opened.map { json($0, library: library) }),
@@ -357,7 +358,7 @@ enum MCPTools {
                     "Sets cover art on files from exactly one source: imagePath (an image file; HEIC, TIFF and WebP become JPEG), youTube (a YouTube link or video ID, for example from search_youtube: every file gets that thumbnail) or fromFileNames (each file gets its own video's thumbnail, using the video ID in its file name, as yt-dlp names downloads, or a YouTube link in its comment). Thumbnails are cropped to a square unless cropToSquare is false. Waits as an unsaved edit until save.",
                     input: MCPSchema.object([
                         "files": MCPSchema.strings("File ids or absolute paths."),
-                        "imagePath": MCPSchema.string("Absolute path of an image file."),
+                        "imagePath": MCPSchema.string("Absolute path of an image file, at most \(Artwork.maxImageFileSize / 1024 / 1024) MB."),
                         "youTube": MCPSchema.string("A YouTube link or video ID."),
                         "fromFileNames": MCPSchema.boolean("Use each file's own video, found in its file name or comment."),
                         "cropToSquare": MCPSchema.boolean("Crop to a square (default true). Images from imagePath are cropped only when this is true."),
@@ -371,9 +372,12 @@ enum MCPTools {
                 var failures: [MCPJSON] = []
                 if let path = try arguments.optionalString("imagePath") {
                     let url = expand(path)
-                    let data: Data
-                    do { data = try Data(contentsOf: url) } catch { throw MCPToolError("Cannot read \(url.path): \(error.localizedDescription)") }
-                    let artwork = try Artwork(imageData: data, cropToSquare: arguments.has("cropToSquare") && crop)
+                    let artwork: Artwork
+                    do {
+                        artwork = try await Artwork.load(imageFileAt: url, cropToSquare: arguments.has("cropToSquare") && crop)
+                    } catch {
+                        throw MCPToolError("Cannot use \(url.path): \(error.localizedDescription)")
+                    }
                     files.forEach { $0.fields.artwork = artwork }
                 } else if let link = try arguments.optionalString("youTube") {
                     guard let videoID = YouTube.videoID(from: link) else { throw ArtworkError.notAYouTubeLink }
@@ -420,6 +424,8 @@ enum MCPTools {
                     ], required: ["files", "mode"]),
                     access: .change, idempotent: true) { arguments in
                 let library = try context.open()
+                // A save clears each file's planned rename when it is done, so a plan made now could be lost.
+                guard !library.isSaving else { throw MCPToolError("Tagwell is saving; try again when it is done.") }
                 let files = try context.files(arguments)
                 let mode = try arguments.string("mode")
                 if arguments.has("name"), mode != "custom" { throw MCPToolError("'name' is only for mode custom.") }

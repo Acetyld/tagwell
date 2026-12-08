@@ -6,7 +6,7 @@ Tagwell can serve the [Model Context Protocol](https://modelcontextprotocol.io) 
 
 Open **Tagwell → Settings… (⌘,)** and switch on **Serve MCP on this computer**. Tagwell then listens on `http://127.0.0.1:7466/mcp` (pick another port on the same page) for as long as the app runs. The page shows the exact commands below with the path of your installation, ready to copy.
 
-Tools that read tags and cover art, search YouTube, and open, select or remove files from the list work straight away. To let a client change tags, cover art, artists and file names and save files, also switch on **Allow changes**. You can turn it off again at any moment; it applies to the next call.
+Tools that read the tags and cover art of the files you opened, search YouTube, and select files or take them off the list work straight away. To let a client open other files and folders, change tags, cover art, artists and file names and save files, also switch on **Allow changes**. You can turn it off again at any moment; it applies to the next call.
 
 ## Add it to Claude Code
 
@@ -41,7 +41,7 @@ Other MCP clients work the same way: start `Tagwell mcp` as a stdio server, or c
 | `get_file` | One file: its edited and saved tags, which fields differ, and the name it gets on save |
 | `get_artwork` | A file's cover art, as an image the client can look at |
 | `search_youtube` | YouTube videos for a search, to use a thumbnail as cover art (needs yt-dlp) |
-| `open` | Adds MP3 files and folders to the list and selects them, as ⌘O does |
+| `open` | Adds MP3 files and folders to the list and selects them, as ⌘O does; at most 500 files a call, and it needs **Allow changes** |
 | `select_files` | Shows files in the window: All Files, no search, and these selected |
 | `remove_from_list` | Takes files off the list; files with unsaved changes stay |
 | `update_tags` | Sets or clears tag fields on one or more files |
@@ -57,7 +57,7 @@ Every tool calls the same code as the window's buttons and menus. `update_tags` 
 ## Safety
 
 - **Edits wait in the window.** A tool's change shows at once as an unsaved edit (the orange dot), exactly like one you type, and you can revert it. Only `save` writes files, through the same save as ⌘S: one file at a time with the progress window, only the changed fields rewritten, the audio and the rest of the tag untouched.
-- **Changes need your permission.** With **Allow changes** off, the tools can read tags and cover art, search YouTube, and open, select or remove files from the list (never from disk, and never files with unsaved changes). Every tool that changes tags, cover art, artists or files is refused with a message that says to ask you.
+- **Changes need your permission.** With **Allow changes** off, the tools can read the tags and cover art of the files you opened yourself, search YouTube, and select files or take them off the list (never from disk, and never files with unsaved changes). Every tool that opens other files or changes tags, cover art, artists or files is refused with a message that says to ask you. So with it off, a client reads nothing on your disk that you did not open in Tagwell.
 - **Files are never deleted or overwritten.** No tool deletes a file from disk. A rename never overwrites an existing file. `remove_from_list` only takes files off the list, and refuses files with unsaved changes rather than throwing those away.
 - **Destructive tools say so.** `save` and `revert` carry the MCP `destructiveHint`, and the server asks clients to confirm with you before saving many files or throwing away your edits.
 - **Only programs that can read the token file get in.** Every request to `/mcp` needs `Authorization: Bearer <token>`. The token is 32 random bytes in `mcp-token`, readable only by you (mode 0600). **New Token…** replaces it at once.

@@ -45,8 +45,13 @@ nonisolated struct MCPHTTPRequest: Equatable, Sendable {
             headers[name] = headers[name].map { $0 + ", " + value } ?? value
         }
         if headers["transfer-encoding"] != nil { return .invalid(status: 411) }
-        let length = headers["content-length"].flatMap { Int($0) } ?? 0
-        guard length >= 0, length <= maxBodySize else { return .invalid(status: 413) }
+        // A length that is not one whole number (also two of them, joined above) leaves the body's end unknown.
+        var length = 0
+        if let value = headers["content-length"] {
+            guard value.allSatisfy(\.isASCII), value.allSatisfy(\.isNumber), let parsed = Int(value) else { return .invalid(status: 400) }
+            length = parsed
+        }
+        guard length <= maxBodySize else { return .invalid(status: 413) }
         let bodyStart = end.upperBound
         guard data.count - (bodyStart - data.startIndex) >= length else { return .incomplete }
         let body = data[bodyStart..<(bodyStart + length)]

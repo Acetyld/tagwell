@@ -220,9 +220,13 @@ struct MCPToolTests {
     @Test func `changes are refused until the user allows them`() async throws {
         let fixture = try await Fixture(allowChanges: false)
         let folder = try fixture.makeFiles(["Hardwell"])
-        // Opening and reading work without "Allow changes".
-        let path = try #require(try await fixture.ok("open", ["paths": [.string(folder.path)]])["files"]?[0]?["path"]?.string)
+        // Without "Allow changes" a client reads what the user opened, and opens nothing itself.
+        #expect(try await fixture.fails("open", ["paths": [.string(folder.path)]]).contains("Allow changes"))
+        #expect(fixture.library.files.isEmpty)
+        fixture.library.add([folder])
+        let path = try #require(fixture.library.files.first?.url.path)
         _ = try await fixture.ok("get_file", ["file": .string(path)])
+        _ = try await fixture.ok("select_files", ["files": [.string(path)]])
 
         let refusal = try await fixture.fails("update_tags", ["files": [.string(path)], "changes": ["artist": "Maddix"]])
         #expect(refusal.contains("Allow changes"))
@@ -255,6 +259,77 @@ struct MCPToolTests {
         #expect(try await fixture.fails("get_artwork", ["file": ids[0]]).contains("no cover art"))
         // Nothing was changed by any of it.
         #expect(!fixture.library.hasUnsavedChanges)
+    }
+
+    @Test func `open finds files off the main actor and within bounds`() async throws {
+        let fixture = try await Fixture()
+        let folder = try fixture.makeFiles(["Hardwell", "Maddix", "Tiësto"])
+        let nested = folder.appending(path: "more")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data(audio).write(to: nested.appending(path: "Deep.MP3"))
+        try Data("notes".utf8).write(to: nested.appending(path: "notes.txt"))
+
+        // A folder and a file inside it: each file once, the folder's files sorted by path.
+        let found = try await MP3Scan.files(at: [folder, folder.appending(path: "Set 02.mp3")])
+        #expect(found.map(\.lastPathComponent) == ["Deep.MP3", "Set 01.mp3", "Set 02.mp3", "Set 03.mp3"])
+
+        await #expect(throws: MP3Scan.TooMuch.self) { try await MP3Scan.files(at: [folder], maxFiles: 3) }
+        await #expect(throws: MP3Scan.TooMuch.self) { try await MP3Scan.files(at: [folder], maxEntries: 2) }
+        #expect(try await MP3Scan.files(at: [folder], maxFiles: 4, maxEntries: 6).count == 4)
+
+        let opened = try await fixture.ok("open", ["paths": [.string(folder.path)]])
+        #expect(opened["files"]?.array?.count == 4)
+        #expect(fixture.library.selection.count == 4)
+    }
+
+    @Test func `a rename is not planned while a save runs`() async throws {
+        let fixture = try await Fixture()
+        let folder = try fixture.makeFiles(Array(repeating: "Hardwell", count: 20))
+        let paths = try #require(try await fixture.ok("open", ["paths": [.string(folder.path)]])["files"]?.array)
+            .compactMap { $0["path"]?.string }.map(MCPJSON.string)
+        _ = try await fixture.ok("update_tags", ["files": .array(paths), "changes": ["genre": "Trance"]])
+
+        let library = fixture.library
+        let rename = try #require(fixture.server.tools.first { $0.name == "set_rename" })
+        let saving = Task { await library.saveReporting(library.files) }
+        for _ in 0..<1000 where !library.isSaving { await Task.yield() }
+        try #require(library.isSaving)
+        await #expect(throws: MCPToolError.self) {
+            _ = try await rename.run(MCPArguments(["files": .array(paths), "mode": "fromTags"]))
+        }
+        #expect(await saving.value.saved.count == 20)
+        #expect(library.files.allSatisfy { $0.rename == .keep })
+    }
+
+    @Test func `an image path must be a file of a sane size`() async throws {
+        let fixture = try await Fixture()
+        let folder = try fixture.makeFiles(["Hardwell"])
+        let path = try #require(try await fixture.ok("open", ["paths": [.string(folder.path)]])["files"]?[0]?["path"]?.string)
+        #expect(try await fixture.fails("set_artwork", ["files": [.string(path)], "imagePath": .string(folder.path)])
+            .contains("not a file"))
+        let huge = folder.appending(path: "huge.png")
+        #expect(FileManager.default.createFile(atPath: huge.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: huge)
+        try handle.truncate(atOffset: UInt64(Artwork.maxImageFileSize) + 1)
+        try handle.close()
+        #expect(try await fixture.fails("set_artwork", ["files": [.string(path)], "imagePath": .string(huge.path)])
+            .contains("larger than"))
+        #expect(!fixture.library.hasUnsavedChanges)
+    }
+
+    @Test func `calls in a batch show under the last requests`() async throws {
+        let fixture = try await Fixture()
+        let (status, reply) = try await fixture.post([
+            ["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["name": "get_library", "arguments": [:]]],
+            ["jsonrpc": "2.0", "id": 2, "method": "ping"],
+            ["jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": "get_file", "arguments": ["file": "/nowhere.mp3"]]],
+            ["jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": ["name": "nope"]],
+        ])
+        #expect(status == 200)
+        #expect(reply?.array?.count == 4)
+        // Newest first.
+        #expect(fixture.server.recentCalls.map(\.tool) == ["nope", "get_file", "get_library"])
+        #expect(fixture.server.recentCalls.map(\.failed) == [true, true, false])
     }
 
     @Test func `remove from list leaves unsaved files and the disk alone`() async throws {
@@ -415,6 +490,13 @@ struct MCPServerTests {
         try await waitUntil { listener.connectionCount == 0 }
     }
 
+    @Test func `a copy on the disk image or a translocated one counts as temporary`() {
+        #expect(MCPServer.isTemporaryPlace("/Volumes/Tagwell/Tagwell.app"))
+        #expect(MCPServer.isTemporaryPlace("/private/var/folders/ab/T/AppTranslocation/1234/d/Tagwell.app"))
+        #expect(!MCPServer.isTemporaryPlace("/Applications/Tagwell.app"))
+        #expect(!MCPServer.isTemporaryPlace("/Users/me/Applications/Tagwell.app"))
+    }
+
     @Test func `connect commands quote paths for the shell`() {
         #expect(MCPServer.shellQuote("/Applications/Tagwell.app/Contents/MacOS/Tagwell") == "/Applications/Tagwell.app/Contents/MacOS/Tagwell")
         #expect(MCPServer.shellQuote("/Users/me/Library/Application Support/Tagwell/mcp-token") == "'/Users/me/Library/Application Support/Tagwell/mcp-token'")
@@ -533,6 +615,11 @@ struct MCPProtocolTests {
         #expect(MCPHTTPRequest.parse(Data("NONSENSE\r\n\r\n".utf8)) == .invalid(status: 400))
         #expect(MCPHTTPRequest.parse(Data("POST /mcp HTTP/1.1\r\nContent-Length: 999999999\r\n\r\n".utf8)) == .invalid(status: 413))
         #expect(MCPHTTPRequest.parse(Data("POST /mcp HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n".utf8)) == .invalid(status: 411))
+        // A length that is not one whole number is refused, not read as "no body".
+        for length in ["abc", "-1", "", "7, 7", "+7", "7.0"] {
+            #expect(MCPHTTPRequest.parse(Data("POST /mcp HTTP/1.1\r\nContent-Length: \(length)\r\n\r\n1234567".utf8)) == .invalid(status: 400), "\(length)")
+        }
+        #expect(MCPHTTPRequest.parse(Data("POST /mcp HTTP/1.1\r\nContent-Length: 7\r\nContent-Length: 7\r\n\r\n1234567".utf8)) == .invalid(status: 400))
     }
 
     @Test func `only loopback names pass the host check`() {
